@@ -232,6 +232,9 @@ class ApprovalController extends BaseController
 
         $comment = $request->input('comment', '');
         $approverId = (int)($request->adminId ?? 0);
+        if (!$this->canActOnNode((int) $instance->current_node_id, $approverId)) {
+            return $this->fail($this->trans('You are not the approver of the current node'), 403);
+        }
 
         // 记录审批
         $record = new ApprovalRecord();
@@ -329,6 +332,9 @@ class ApprovalController extends BaseController
         }
 
         $approverId = (int)($request->adminId ?? 0);
+        if (!$this->canActOnNode((int) $instance->current_node_id, $approverId)) {
+            return $this->fail($this->trans('You are not the approver of the current node'), 403);
+        }
 
         // 记录审批
         $record = new ApprovalRecord();
@@ -466,5 +472,27 @@ class ApprovalController extends BaseController
             ->get()->map(fn ($item) => $this->encodeIds($item->toArray(), ['id', 'workflow_id', 'target_id', 'submitter_id', 'current_node_id']));
 
         return $this->successPage($list, $total, $page, $limit);
+    }
+
+    /**
+     * Whether the user may act on the given node: designated approver (type 1) or role member (type 2).
+     */
+    private function canActOnNode(int $nodeId, int $userId): bool
+    {
+        $node = ApprovalNode::find($nodeId);
+        if (!$node || $userId <= 0) {
+            return false;
+        }
+        $type = (int) $node->approver_type;
+        if ($type === 1) {
+            return (int) $node->approver_id === $userId;
+        }
+        if ($type === 2) {
+            $user = \app\model\AdminUser::find($userId);
+
+            return $user !== null && $user->roles->pluck('id')->map(fn ($id) => (int) $id)->contains((int) $node->role_id);
+        }
+
+        return true;
     }
 }
