@@ -178,16 +178,25 @@ class WebhookService
     }
 
     /**
-     * 补偿重试：捞取到期（next_retry_at <= now）且未达最大次数的失败日志，逐条重试
+     * 补偿重试：捞取到期（next_retry_at <= now）且未达最大次数的失败日志，以及超过
+     * pending_timeout 仍停在 pending 的日志（消费进程中崩溃遗留），逐条重试
      */
     private function retryDue(): void
     {
         $maxAttempts = (int) config('openapi.webhook.max_attempts', 5);
+        $staleBefore = date('Y-m-d H:i:s', time() - (int) config('openapi.webhook.pending_timeout', 300));
         $logs = WebhookDeliveryLog::query()
-            ->where('status', 'failed')
             ->where('attempts', '<', $maxAttempts)
-            ->whereNotNull('next_retry_at')
-            ->where('next_retry_at', '<=', date('Y-m-d H:i:s'))
+            ->where(function ($query) use ($staleBefore): void {
+                $query->where(function ($failed): void {
+                    $failed->where('status', 'failed')
+                        ->whereNotNull('next_retry_at')
+                        ->where('next_retry_at', '<=', date('Y-m-d H:i:s'));
+                })->orWhere(function ($pending) use ($staleBefore): void {
+                    // pending 无 next_retry_at：执行中崩溃遗留，超过阈值后按重试处理
+                    $pending->where('status', 'pending')->where('updated_at', '<=', $staleBefore);
+                });
+            })
             ->orderBy('next_retry_at')
             ->limit((int) config('openapi.webhook.sweep_limit', 20))
             ->get();

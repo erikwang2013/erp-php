@@ -2,6 +2,36 @@
 
 > Copyright (c) 2026 erik <erik@erik.xyz> — https://erik.xyz
 
+## v1.19.29 (2026-12-23)
+
+**幂等、队列可靠投递与负载均衡一致性加固批**：补齐接口级幂等、OpenAPI 防重放、队列至少一次投递、WebSocket 跨节点推送、上传共享存储与 Snowflake 跨主机租约。
+
+### 接口幂等与防重放
+- 新增全局中间件 `Idempotency`（`app/middleware/Idempotency.php`）：写请求携带 `Idempotency-Key`（或 `X-Idempotency-Key`）时缓存并回放首次响应；同 key 不同请求体或首次请求处理中返回 409；5xx、异常、超大响应与文件下载不缓存并释放锁；Redis 故障 fail-open 并记录告警。
+- OpenAPI：非 GET 请求签名在时间戳容差窗口内只能使用一次（Redis nonce，TTL=2×容差+60s），窗口内重放返回 401；GET 不受影响。
+- `.env.example` 新增 `IDEMPOTENCY_TTL`（默认 86400 秒）。
+
+### 队列与 Webhook
+- `RedisQueue::push` 消息体增加唯一 `id`；`QueueConsumer` 改为 Lua 原子 `RPOP` + 处理中登记（`:processing` zset 租约 + `:processing:data` hash 原文），处理完成后确认移除；超过 `VISIBLE_TIMEOUT=300s` 未确认的消息由任意节点回收重投（attempts+1，达上限进死信队列）。
+- `WebhookService::retryDue()` 额外回收超过 `pending_timeout`（默认 300s）仍处于 pending 的日志（消费进程执行中崩溃遗留）。
+- `docs/queue.md` 与英文镜像同步更新可靠领取语义。
+
+### WebSocket 与负载均衡
+- 实时通知改走 Redis Stream（`erp:ws:notify`）：通知发送方只发布，各节点 WebSocket 进程定时拉取并推送本节点连接，修复 HTTP 进程无 `$worker` 导致推送恒为 false、以及多节点只推本机连接的问题。
+- 上传目录支持 `UPLOAD_ROOT` 环境变量（默认 `public/upload`）；`docker-compose.yml` 增加 `upload-data` 共享卷（app 读写 / nginx 只读），修复默认编排下上传文件 nginx 不可见。
+- `SnowflakeService` 增加 Redis 跨主机节点租约（SET NX EX 300s，生成时懒续租；丢失自动重占或轮换节点，进程退出释放）；Redis 不可用时降级为原单机文件锁语义。
+
+### 验证
+- 新增/扩展测试：`IdempotencyMiddlewareTest`（9 例）、队列确认/超时回收（单元 + 真 Redis 集成）、OpenAPI 重放与 stale pending 补偿、Snowflake 跨主机租约集成测试。
+- 单元套件（容器环境，alpine 缺 `bash` 与 `GLOB_BRACE` 的 10 项环境相关失败除外）其余全部通过；相关集成测试 22 例 / 116 断言通过（临时 MySQL 8 + Redis 7）。
+- 改动文件 PHPStan 无错误、PHP-CS-Fixer 无问题；`scripts/doc-stats.sh --check` 与 `check-doc-mirror.mjs` 通过。
+
+### 已知限制
+- 幂等保护需调用方携带 `Idempotency-Key` 才生效，旧客户端未带头时行为不变。
+- 队列为至少一次语义：`VISIBLE_TIMEOUT` 需大于单条任务最长耗时，超时仍运行的任务会被重投。
+- 多主机（非单机 compose）部署需将 `UPLOAD_ROOT` 指向所有节点共享的存储，并让 Nginx `/upload` 映射到同一目录。
+- 限流/登录锁定在 Redis 不可用时仍为 fail-open 降级（既有设计，记录告警日志）。
+
 ## v1.19.28 (2026-10-30)
 
 **安全、并发与财务一致性加固批**：修复全仓审计发现的 19 项问题及 reviewer 追加的 12 项问题。范围：后端安全/事务/锁序、报表与库存台账、财务记账、WMS/TMS、性能与前端状态值域；无视觉资产变更。

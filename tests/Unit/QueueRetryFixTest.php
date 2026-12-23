@@ -119,6 +119,52 @@ class QueueRetryFixTest extends TestCase
         $method->invoke($consumer);
     }
 
+    public function testAcknowledgedMessageLeavesProcessing(): void
+    {
+        $consumer = $this->buildConsumer([$this->jobMessage(CountingTask::class, 'consume', ['marker' => 'ack'])]);
+
+        $this->invokeConsumeOnce($consumer);
+
+        $this->assertSame(1, CountingTask::$calls);
+        $this->assertSame(0, $consumer->processingCount(), '消费成功后处理中登记应被确认移除');
+    }
+
+    public function testUnackedMessageIsReclaimedAfterVisibilityTimeout(): void
+    {
+        $consumer = $this->buildConsumer([$this->jobMessage(CountingTask::class, 'consume', ['marker' => 'crash'])]);
+        $consumer->simulateCrashPop();
+        $this->assertSame(1, $consumer->processingCount(), '领取后应登记为处理中');
+
+        $this->invokeConsumeOnce($consumer);
+        $this->assertSame(0, CountingTask::$calls, '租约未到期不应回收重投');
+
+        $consumer->advanceTime(3600);
+        $this->invokeConsumeOnce($consumer);
+        $this->assertSame(1, CountingTask::$calls, '超时未确认消息应被回收重投并执行');
+        $this->assertSame(0, $consumer->processingCount());
+    }
+
+    public function testReclaimedMessageDeadLettersAfterMaxAttempts(): void
+    {
+        $message = (string) json_encode([
+            'id' => 'crash-max-attempts',
+            'class' => CountingTask::class,
+            'method' => 'consume',
+            'data' => [],
+            'attempts' => 2,
+        ], JSON_UNESCAPED_UNICODE);
+        $consumer = $this->buildConsumer([$message]);
+        $consumer->simulateCrashPop();
+
+        $consumer->advanceTime(3600);
+        $this->invokeConsumeOnce($consumer);
+
+        $this->assertSame(0, CountingTask::$calls, '尝试次数已达上限的回收消息不应再执行');
+        $this->assertCount(1, $consumer->dead(), '回收重试耗尽的超时消息应进入死信队列');
+        $deadJob = json_decode($consumer->dead()[0], true);
+        $this->assertSame(3, $deadJob['attempts'] ?? 0, '死信消息应记录最终尝试次数');
+    }
+
     /** 模拟退避延迟流逝：让全部延迟消息到期，再消费一轮 */
     private function advanceAndConsume(MemoryQueueConsumer $consumer): void
     {
@@ -170,6 +216,9 @@ class MemoryQueueConsumer extends QueueConsumer
     /** @var array<int, array{0:int, 1:string}> 延迟集 [到期时间戳, 消息体] */
     private array $delayed = [];
 
+    /** @var array<string, array{raw:string, expire:int}> 处理中登记：id => [原文, 租约到期时间] */
+    private array $processing = [];
+
     public function __construct(array $messages)
     {
         parent::__construct('');
@@ -178,7 +227,64 @@ class MemoryQueueConsumer extends QueueConsumer
 
     protected function popMessage(string $key): ?string
     {
-        return $this->queue === [] ? null : (string) array_shift($this->queue);
+        if ($this->queue === []) {
+            return null;
+        }
+        $raw = (string) array_shift($this->queue);
+        $this->processing[$this->messageId($raw)] = ['raw' => $raw, 'expire' => time() + 300];
+
+        return $raw;
+    }
+
+    protected function acknowledge(string $raw): void
+    {
+        unset($this->processing[$this->messageId($raw)]);
+    }
+
+    protected function reclaimExpired(): void
+    {
+        $now = time();
+        foreach ($this->processing as $id => $item) {
+            if ($item['expire'] > $now) {
+                continue;
+            }
+            unset($this->processing[$id]);
+            $job = json_decode($item['raw'], true);
+            if (!is_array($job) || !isset($job['class'], $job['method'])) {
+                continue;
+            }
+            $attempts = (int) ($job['attempts'] ?? 0) + 1;
+            $job['attempts'] = $attempts;
+            $encoded = (string) json_encode($job, JSON_UNESCAPED_UNICODE);
+            if ($attempts >= 3) {
+                $this->dead[] = $encoded;
+                continue;
+            }
+            $this->queue[] = $encoded;
+        }
+    }
+
+    private function messageId(string $raw): string
+    {
+        $job = json_decode($raw, true);
+        if (is_array($job) && isset($job['id']) && is_scalar($job['id']) && (string) $job['id'] !== '') {
+            return (string) $job['id'];
+        }
+
+        return sha1($raw);
+    }
+
+    /** 测试辅助：模拟消费进程领取消息后崩溃（未确认） */
+    public function simulateCrashPop(int $count = 1): void
+    {
+        for ($i = 0; $i < $count; $i++) {
+            $this->popMessage('');
+        }
+    }
+
+    public function processingCount(): int
+    {
+        return count($this->processing);
     }
 
     protected function requeueDelayed(string $delayKey, string $raw, int $delay): void
@@ -208,11 +314,14 @@ class MemoryQueueConsumer extends QueueConsumer
         $this->dead[] = $raw;
     }
 
-    /** 测试辅助：让全部延迟消息提前到期（模拟退避时间流逝） */
+    /** 测试辅助：让全部延迟消息与处理中租约提前到期（模拟时间流逝） */
     public function advanceTime(int $seconds): void
     {
         foreach ($this->delayed as $i => $item) {
             $this->delayed[$i][0] -= $seconds;
+        }
+        foreach ($this->processing as $id => $item) {
+            $this->processing[$id]['expire'] -= $seconds;
         }
     }
 

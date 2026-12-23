@@ -20,6 +20,7 @@ use support\Redis;
  *
  * 消息体约定（与 webman/redis-queue 的作业格式保持一致，便于将来平滑切换）：
  * {
+ *   "id":     "消息唯一标识（消费端处理中登记/确认用，避免同内容消息互相覆盖）",
  *   "class":  "任务类全名（必须位于消费进程的 consumer_dir 目录下）",
  *   "method": "消费方法名，默认 consume",
  *   "data":   "业务数据（数组）"
@@ -51,6 +52,7 @@ class RedisQueue
     public static function push(string $class, string $method, array $data = [], string $queue = ''): bool
     {
         $job = json_encode([
+            'id' => bin2hex(random_bytes(8)),
             'class' => $class,
             'method' => $method,
             'data' => $data,

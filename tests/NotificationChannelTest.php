@@ -80,6 +80,35 @@ class NotificationChannelTest extends TestCase
         }
     }
 
+    public function testParseStreamEntriesDecodesAndSkipsInvalid(): void
+    {
+        $entries = [
+            WebSocketService::NOTIFY_STREAM => [
+                '1-0' => ['user_id' => '1', 'data' => '{"id":10,"title":"hi"}'],
+                '2-0' => ['user_id' => '0', 'data' => '{}'], // user_id 非法：跳过但推进游标
+                '3-0' => ['user_id' => '2', 'data' => 'not-json'], // JSON 损坏：跳过
+                '4-0' => ['user_id' => '3', 'data' => '{"id":11}'],
+            ],
+        ];
+
+        [$lastId, $messages] = WebSocketService::parseStreamEntries($entries);
+
+        $this->assertSame('4-0', $lastId, '游标应推进到最后一条消息');
+        $this->assertCount(2, $messages, '非法消息应被跳过');
+        $this->assertSame(1, $messages[0]['user_id']);
+        $this->assertSame(['id' => 10, 'title' => 'hi'], $messages[0]['data']);
+        $this->assertSame(3, $messages[1]['user_id']);
+        $this->assertSame(['id' => 11], $messages[1]['data']);
+    }
+
+    public function testParseStreamEntriesHandlesEmpty(): void
+    {
+        [$lastId, $messages] = WebSocketService::parseStreamEntries(false);
+
+        $this->assertSame('', $lastId);
+        $this->assertSame([], $messages);
+    }
+
     /* ======================== helpers ======================== */
 
     private function fakeConn(int $userId, Collector $sent): FakeConnection

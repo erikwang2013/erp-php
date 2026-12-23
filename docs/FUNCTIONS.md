@@ -567,12 +567,12 @@ MRP 运算 → BOM 展开 → 净需求计算 → 生成采购/生产建议
 | 控制器 | 148 [](#stats:controllers=148) |
 | 业务服务 | 54 [](#stats:services=54) |
 | API 路由 | 837（动态生成，见 `scripts/check-endpoints.php`，不参与 doc-stats 校验）|
-| 中间件 | 10 [](#stats:middleware=10) |
-| PHP 源文件 | 447 [](#stats:php_files=447) |
+| 中间件 | 11 [](#stats:middleware=11) |
+| PHP 源文件 | 448 [](#stats:php_files=448) |
 | 数据库安装脚本 | 单文件 `database/install.sql`（227 张表，已并入全部迁移）|
 | 前端页面 (Flutter) | 119（2026-09-22 实测 `apps/flutter/lib/app/pages/` 下 `.dart` 页面文件数（递归），未纳入 doc-stats 校验）|
 | 前端页面 (| 52（2026-09-22 实测 `apps/harmonyos/entry/src/main/ets/pages/` 下 `.ets` 页面文件数（递归），未纳入 doc-stats 校验）|
-| 单元测试 | 111[](#stats:test_files=111) 个测试文件  / 1018[](#stats:tests=1018) 个测试用例  / 4482[](#stats:assertions=4482) 条断言 （静态计数：测试方法数 + 断言调用点数，与运行环境无关）|
+| 单元测试 | 113[](#stats:test_files=113) 个测试文件  / 1036[](#stats:tests=1036) 个测试用例  / 4556[](#stats:assertions=4556) 条断言 （静态计数：测试方法数 + 断言调用点数，与运行环境无关）|
 
 > 以上数字由 `bash scripts/doc-stats.sh` 实测生成；标注 `[](#stats:key=value)` 的项由 CI
 > （`.github/workflows/ci.yml` docs 作业）自动校验与代码事实一致，漂移即红。

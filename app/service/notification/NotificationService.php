@@ -30,8 +30,8 @@ class NotificationService
         $notification->is_read = 0;
         $notification->save();
 
-        // WebSocket 实时推送（无 WS 连接时静默跳过）
-        WebSocketService::pushToUser($userId, [
+        // WebSocket 实时推送：发布到 Redis Stream，由各节点 WebSocket 进程拉取后推送给本节点连接
+        WebSocketService::publish($userId, [
             'id' => $notification->id,
             'title' => $title,
             'content' => $content,

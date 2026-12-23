@@ -22,7 +22,8 @@ use Webman\MiddlewareInterface;
  *   请求头 X-API-Key / X-Timestamp / X-Signature；
  *   签名串 = {timestamp}{METHOD}{path}{rawBody} 无分隔符拼接，
  *   HMAC-SHA256(app_secret 解密明文) 十六进制小写，hash_equals 恒时比较；
- *   时间戳 ±300s 防重放；app.scopes 为空/NULL 表示不限制，否则路径须前缀命中任一 scope。
+ *   时间戳 ±300s 防重放 + 非 GET 请求签名在窗口内一次性使用（Redis nonce，防窗口内重放）；
+ *   app.scopes 为空/NULL 表示不限制，否则路径须前缀命中任一 scope。
  *
  * 失败响应与 AdminAuth 统一：{code,message,data}，并用 withStatus 携带 HTTP 状态码
  * （同 TrackingSignature/RateLimit 先例）。通过后注入 $request->openapiApp 供控制器使用。
@@ -70,6 +71,11 @@ class OpenApiAuth implements MiddlewareInterface
                 'X-RateLimit-Reset' => (string) (time() + $window),
                 'Retry-After' => (string) $window,
             ]);
+        }
+
+        if (!in_array(strtoupper($request->method()), ['GET', 'HEAD', 'OPTIONS'], true)
+            && !self::consumeNonce($appKey, $signature)) {
+            return self::deny('请求重放已被拒绝（相同签名在有效时间窗口内重复使用）', 401);
         }
 
         $request->openapiApp = $app;
@@ -158,6 +164,35 @@ LUA;
         }
 
         return [empty($result[0]) ? false : true, (int) ($result[1] ?? 0)];
+    }
+
+    /**
+     * 防重放 nonce：同一 app 的同一签名在时间窗内只允许消费一次（SET NX EX 原子）。
+     * Redis 故障 fail-open（记录告警，与限流一致），返回 true 表示首次使用。
+     */
+    public static function consumeNonce(string $appKey, string $signature): bool
+    {
+        $tolerance = (int) config('openapi.timestamp_tolerance', 300);
+        $key = self::nonceKey($appKey, $signature);
+        $lua = "if redis.call('SET', KEYS[1], '1', 'NX', 'EX', ARGV[1]) then return 1 else return 0 end";
+        try {
+            $result = Redis::rawCommand('EVAL', $lua, 1, $key, $tolerance * 2 + 60);
+        } catch (\Throwable $e) {
+            Log::warning('OpenAPI 防重放：Redis 不可用，本次请求跳过防重放（fail-open 降级）: '
+                . $e->getMessage() . ' | AppKey: ' . $appKey . ' | TraceId: ' . trace_id());
+
+            return true;
+        }
+
+        return !empty($result);
+    }
+
+    /**
+     * 防重放计数 key（测试与运维排查复用同一规则）
+     */
+    public static function nonceKey(string $appKey, string $signature): string
+    {
+        return 'erp:openapi:nonce:' . $appKey . ':' . md5($signature);
     }
 
     /**

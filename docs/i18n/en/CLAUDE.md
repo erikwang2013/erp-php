@@ -28,7 +28,7 @@ Copyright (c) 2026 erik <erik@erik.xyz> — https://erik.xyz
 | 🟣 **P3** Experience enhancement | 2-3 weeks | EAM | ✅ |
 (The multi-tenancy B5 scaffold was removed in 2026-10; the system is single-tenant)
 
-**Tests**: 1018[](#stats:tests=1018) tests, 4482[](#stats:assertions=4482) assertions (28 skipped) — ALL PASSING. **Flutter**: 0 errors, 0 warnings.
+**Tests**: 1036[](#stats:tests=1036) tests, 4556[](#stats:assertions=4556) assertions (28 skipped) — ALL PASSING. **Flutter**: 0 errors, 0 warnings.
 
 ## Feature List
 

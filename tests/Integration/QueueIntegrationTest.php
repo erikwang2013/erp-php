@@ -187,4 +187,50 @@ class QueueIntegrationTest extends IntegrationTestCase
             '非法消息不应触发任何任务执行'
         );
     }
+
+    /**
+     * 覆盖点 5：可靠领取/确认/超时回收（真实 Redis Lua 路径）
+     */
+    public function testReliableClaimAckAndReclaim(): void
+    {
+        $consumer = $this->buildConsumer();
+        $procKey = (string) (new \ReflectionMethod($consumer, 'processingKey'))->invoke($consumer);
+        $dataKey = (string) (new \ReflectionMethod($consumer, 'processingDataKey'))->invoke($consumer);
+        $pop = new \ReflectionMethod($consumer, 'popMessage');
+        $ack = new \ReflectionMethod($consumer, 'acknowledge');
+        $reclaim = new \ReflectionMethod($consumer, 'reclaimExpired');
+        Redis::del($procKey, $dataKey);
+
+        try {
+            $this->assertTrue(SmokeTask::send(['marker' => 'reliable-claim']));
+            $raw = $pop->invoke($consumer, RedisQueue::key());
+            $this->assertIsString($raw, 'popMessage 应取到消息');
+            $this->assertSame(0, (int) Redis::lLen(RedisQueue::key()), '领取后主队列应为空');
+            $this->assertSame(1, (int) Redis::zCard($procKey), '领取后应登记处理中租约');
+            $this->assertSame(1, (int) Redis::hLen($dataKey), '领取后应登记处理中原文');
+
+            $ack->invoke($consumer, $raw);
+            $this->assertSame(0, (int) Redis::zCard($procKey), '确认后处理中租约应移除');
+            $this->assertSame(0, (int) Redis::hLen($dataKey), '确认后处理中原文应移除');
+
+            // 模拟消费进程崩溃：领取后不确认，租约到期后由 reclaimExpired 回收重投
+            $this->assertTrue(SmokeTask::send(['marker' => 'reclaim']));
+            $raw = $pop->invoke($consumer, RedisQueue::key());
+            $job = json_decode((string) $raw, true);
+            $this->assertIsString($job['id'] ?? null, '新消息应携带唯一 id');
+            Redis::zAdd($procKey, time() - 1, (string) $job['id']);
+
+            $reclaim->invoke($consumer);
+
+            $this->assertSame(0, (int) Redis::zCard($procKey), '回收后处理中租约应清除');
+            $this->assertSame(1, (int) Redis::lLen(RedisQueue::key()), '超时消息应重投回主队列');
+            $reclaimedRaw = $pop->invoke($consumer, RedisQueue::key());
+            $reclaimed = json_decode((string) $reclaimedRaw, true);
+            $this->assertSame(1, $reclaimed['attempts'] ?? null, '回收重投应累计 attempts');
+            $this->assertSame($job['id'], $reclaimed['id'] ?? null, '回收应保留消息 id');
+            $ack->invoke($consumer, $reclaimedRaw);
+        } finally {
+            Redis::del($procKey, $dataKey);
+        }
+    }
 }

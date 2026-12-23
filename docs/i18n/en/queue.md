@@ -11,9 +11,9 @@ The project currently does **not** have the `webman/redis-queue` extension packa
 
 - **Storage**: Redis LIST, key `erp:queue:{queue}` (by default `queue` takes
   `connections.redis.queue` from `config/queue.php`, i.e. `default`).
-- **Produce**: `RedisQueue::push(ClassName::class, 'consume', $data)` executes `LPUSH`.
-- **Consume**: the `redis-queue` process in `config/process.php` (count=1) polls `LPOP` every **0.5 seconds**
-  after `onWorkerStart` to drain the queue, dispatching to task classes by the message body `{class, method, data}` whitelist.
+- **Produce**: `RedisQueue::push(ClassName::class, 'consume', $data)` generates a unique message `id` and executes `LPUSH`.
+- **Consume**: the `redis-queue` process in `config/process.php` (count=1) polls every **0.5 seconds** after `onWorkerStart`, claiming messages atomically via Lua `RPOP` + in-flight registration (`erp:queue:{queue}:processing` zset lease + `:processing:data` hash raw body), acknowledging/removing them after completion, and dispatching by the `{id, class, method, data}` whitelist.
+- **Crash recovery**: an in-flight message unacknowledged beyond the visibility timeout (`VISIBLE_TIMEOUT=300s`) is reclaimed and re-queued by any node (attempts+1, dead-letter when max attempts reached); delivery is at-least-once, so the timeout must exceed the longest task runtime.
 - **Failure handling**: a single message failure does not interrupt the consume loop; automatic retry (attempts+1, max 3 times),
   beyond the limit it goes to the dead-letter queue `erp:queue:failed` and writes an error log.
 - **Exponential backoff**: retries are not executed immediately but written to a delayed set (zset, key `erp:queue:{queue}:delay`) for delayed enqueue;

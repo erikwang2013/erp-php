@@ -11,9 +11,13 @@
 
 - **存储**：Redis LIST，键为 `erp:queue:{queue}`（默认 `queue` 取 `config/queue.php` 中
   `connections.redis.queue`，即 `default`）。
-- **生产**：`RedisQueue::push(ClassName::class, 'consume', $data)` 执行 `LPUSH`。
+- **生产**：`RedisQueue::push(ClassName::class, 'consume', $data)` 生成唯一消息 `id` 并执行 `LPUSH`。
 - **消费**：`config/process.php` 中 `redis-queue` 进程（count=1），`onWorkerStart` 后每
-  **0.5 秒**轮询 `LPOP` 排空队列，按消息体 `{class, method, data}` 白名单分发到任务类。
+  **0.5 秒**轮询，经 Lua 原子 `RPOP` + 处理中登记（`erp:queue:{queue}:processing` zset 租约 +
+  `:processing:data` hash 原文）领取消息，处理完成后确认移除，按消息体 `{id, class, method, data}`
+  白名单分发到任务类。
+- **崩溃恢复**：处理中消息超过可见性超时（`VISIBLE_TIMEOUT=300s`）未确认，会被任意节点回收重投
+  （attempts+1，达上限进死信）；投递语义为至少一次，超时阈值须大于单条任务最长耗时。
 - **失败处理**：单条消息失败不中断消费循环，自动重试（attempts+1，最多 3 次），
   超限进入死信队列 `erp:queue:failed` 并写错误日志。
 - **指数退避**：重试不立即执行，而是写入延迟集（zset，键 `erp:queue:{queue}:delay`）延迟入队，

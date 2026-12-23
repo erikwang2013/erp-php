@@ -72,7 +72,9 @@ class UploadController extends BaseController
         $dateDir = date('Y-m-d');
         $filename = md5(uniqid((string) mt_rand(), true)) . '.' . $ext;
         $relativePath = "/upload/{$dateDir}/{$filename}";
-        $absoluteDir = public_path() . "/upload/{$dateDir}";
+        // 多节点/负载均衡：UPLOAD_ROOT 指向共享存储（Nginx 需把 /upload 映射到同一目录）
+        $uploadRoot = rtrim((string) (getenv('UPLOAD_ROOT') ?: public_path() . '/upload'), '/');
+        $absoluteDir = $uploadRoot . "/{$dateDir}";
 
         if (!is_dir($absoluteDir)) {
             mkdir($absoluteDir, 0755, true);

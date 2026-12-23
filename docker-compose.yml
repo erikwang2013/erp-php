@@ -16,6 +16,7 @@ services:
       - "${NGINX_SSL_PORT:-443}:443"
     volumes:
       - ./public:/app/public:ro
+      - upload-data:/app/public/upload:ro
       - ./docs/nginx-default.conf:/etc/nginx/conf.d/default.conf:ro
       - ./docs/nginx-rate-limit.conf:/etc/nginx/conf.d/rate-limit.conf:ro
     depends_on:
@@ -34,6 +35,7 @@ services:
     # fatal + restart 循环）。开发热重载需要时再挂载 ./app:/app/app ./config:/app/config 等子目录
     volumes:
       - app-runtime:/app/runtime
+      - upload-data:/app/public/upload
     command: ["php", "start.php", "start"]
     # .env 为 gen-env-keys.sh 生成的正式配置（后置优先）；.env.docker 为占位兜底（仅用于指引 fail-fast）
     env_file:
@@ -115,6 +117,7 @@ volumes:
   redis-data:
   es-data:
   app-runtime:
+  upload-data:
 
 networks:
   open-admin:

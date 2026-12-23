@@ -187,7 +187,7 @@ open-erp/
 │   ├── e2e-seed.sql             # E2E/CI 最小种子
 │   └── backup/                 # 备份/恢复脚本
 ├── docs/                       # 架构、设计、安全、API 文档
-├── tests/                      # PHPUnit 测试（111[](#stats:test_files=111) 个测试文件，1018[](#stats:tests=1018) 个测试方法，4482[](#stats:assertions=4482) 条断言；口径见 docs/FUNCTIONS.md 附录）
+├── tests/                      # PHPUnit 测试（113[](#stats:test_files=113) 个测试文件，1036[](#stats:tests=1036) 个测试方法，4556[](#stats:assertions=4556) 条断言；口径见 docs/FUNCTIONS.md 附录）
 ├── resource/
 │   └── translations/           # 13 语种后端消息词典 (zh_CN/en/ja/ko/de/fr/es/pt/ru/ar/hi/bn/id)
 │       ├── zh_CN/              # 中文翻译 (565 条)
@@ -521,11 +521,12 @@ Cors（跨域预处理 + 响应头）
   → SecurityFilter（HTTP方法限制/请求体大小/Content-Type校验/XSS/SQL注入/路径遍历/命令注入/CSRF 攻击拦截）
   → RateLimit（Redis 滑动窗口限流 + 账号锁定：5次登录失败锁定15分钟）
   → TracingId（链路追踪 ID）
+  → Idempotency（写请求幂等：携带 Idempotency-Key 时生效）
 ```
 
 路由组中间件：`/admin/v1` 挂 `AdminAuth（JWT 认证 + 黑名单）→ AdminPermission（RBAC 鉴权）→ OperationLog（POST/PUT/DELETE 自动记录，含来源端检测）`；`/open/v1` 挂 `OpenApiAuth`；TMS 轨迹回调挂 `TrackingSignature`。语种由 `app/common/I18n.php` 从 `Accept-Language` 解析，非中间件。
 
-`/health` 和 `/api/docs` 和 `/install` 为公开端点，仅经过 `Cors → SecurityFilter → RateLimit → TracingId`。
+`/health` 和 `/api/docs` 和 `/install` 为公开端点，仅经过 `Cors → SecurityFilter → RateLimit → TracingId → Idempotency`。
 
 安全增强：
 - **账号锁定**：连续 5 次登录失败，账号自动锁定 15 分钟，期间登录返回 429
@@ -533,6 +534,7 @@ Cors（跨域预处理 + 响应头）
 - **security.txt**：`GET /.well-known/security.txt` 提供 RFC 9116 标准安全联系信息
 - **Nginx 安全配置**：参考 `docs/nginx-security.conf` 提供完整的反向代理安全加固示例
 - **2026-10-30 加固**：报表敏感表/列/PII 拒绝、历史数据集回放复核、操作日志 PII 脱敏、限流/审计使用真实客户端 IP、Webhook SSRF 与端口白名单、银行账号加密/掩码；详见 `CHANGELOG.md` v1.19.28
+- **2026-12-23 加固**：写请求 `Idempotency-Key` 幂等回放、OpenAPI 防重放 nonce、队列确认/超时回收与 Webhook pending 补偿、WebSocket Redis Stream 跨节点推送、上传共享存储与 Snowflake 跨主机租约；详见 `CHANGELOG.md` v1.19.29
 
 ### 认证
 

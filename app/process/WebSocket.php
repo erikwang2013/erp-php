@@ -15,6 +15,7 @@ use support\Redis;
 use Throwable;
 use Workerman\Connection\TcpConnection;
 use Workerman\Protocols\Http\Request;
+use Workerman\Timer;
 use Workerman\Worker;
 
 /**
@@ -40,17 +41,56 @@ class WebSocket
      */
     public const CONNECTION_COUNT_KEY = 'erp:ws:connections';
 
+    /** 通知流读取间隔（秒） */
+    private const NOTIFY_POLL_INTERVAL = 0.3;
+
+    /** 当前节点已读到的通知流 ID（空串=尚未定位游标，首次拉取前先定位最新） */
+    private string $lastNotifyId = '';
+
+    /** 上次通知拉取失败日志时间（节流，避免 Redis 故障时刷屏） */
+    private int $lastNotifyErrorAt = 0;
+
     /**
-     * 进程启动回调：重置在线连接计数，避免残留上一次运行期的旧值
+     * 进程启动回调：重置在线连接计数，并启动通知流拉取定时器
      */
     public function onWorkerStart(Worker $worker): void
     {
         SnowflakeService::registerProcessNode();
+        WebSocketService::setWorker($worker);
 
         try {
             Redis::set(self::CONNECTION_COUNT_KEY, 0);
         } catch (Throwable $e) {
             Log::error('WebSocket 连接计数初始化失败: ' . $e->getMessage());
+        }
+
+        Timer::add(self::NOTIFY_POLL_INTERVAL, function (): void {
+            $this->pollNotifications();
+        });
+    }
+
+    /**
+     * 拉取 Redis Stream 中的新通知并推送给本节点已认证连接（跨进程/跨节点实时推送）
+     */
+    private function pollNotifications(): void
+    {
+        try {
+            if ($this->lastNotifyId === '') {
+                $this->lastNotifyId = WebSocketService::latestStreamId();
+            }
+            [$newLastId, $messages] = WebSocketService::fetchNotifications($this->lastNotifyId);
+            if ($newLastId !== '') {
+                $this->lastNotifyId = $newLastId;
+            }
+            foreach ($messages as $message) {
+                WebSocketService::pushToUser((int) $message['user_id'], $message['data']);
+            }
+            $this->lastNotifyErrorAt = 0;
+        } catch (Throwable $e) {
+            if (time() - $this->lastNotifyErrorAt >= 60) {
+                $this->lastNotifyErrorAt = time();
+                Log::error('WebSocket 通知拉取失败: ' . $e->getMessage());
+            }
         }
     }
 

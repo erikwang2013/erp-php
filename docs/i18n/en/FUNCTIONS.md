@@ -567,11 +567,11 @@ MRP 运算 → BOM 展开 → 净需求计算 → 生成采购/生产建议
 | Controllers | 148 [](#stats:controllers=148) |
 | Business services | 54 [](#stats:services=54) |
 | API routes | 837 (dynamically generated, see `scripts/check-endpoints.php`, not subject to doc-stats validation) |
-| Middleware | 10 [](#stats:middleware=10) |
-| PHP source files | 447 [](#stats:php_files=447) |
+| Middleware | 11 [](#stats:middleware=11) |
+| PHP source files | 448 [](#stats:php_files=448) |
 | Database install script | Single file `database/install.sql` (211 tables, all migrations merged in) |
 | Frontend pages (Flutter) | 117 (measured 2026-09-22: `.dart` page files under `apps/flutter/lib/app/pages/`, recursive; not included in doc-stats validation) |
-| Unit tests | 111[](#stats:test_files=111) test files  / 1018[](#stats:tests=1018) test cases  / 4482[](#stats:assertions=4482) assertions  (static count of test methods + assertion call sites, independent of the runtime environment) |
+| Unit tests | 113[](#stats:test_files=113) test files  / 1036[](#stats:tests=1036) test cases  / 4556[](#stats:assertions=4556) assertions  (static count of test methods + assertion call sites, independent of the runtime environment) |
 
 > The numbers above are measured by `bash scripts/doc-stats.sh`; items marked `[](#stats:key=value)` are automatically
 > validated by CI (the docs job in `.github/workflows/ci.yml`) against code facts; drift turns red.

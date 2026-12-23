@@ -121,6 +121,28 @@ class OpenApiIntegrationTest extends IntegrationTestCase
         $this->assertStringContainsString('签名校验失败', $this->body($res)['message']);
     }
 
+    public function testNonGetReplayRejectedWithinWindow(): void
+    {
+        $this->requireTestRedis();
+        $this->newApp(self::APP_ID, self::KEY_1, 1, null);
+        $body = '{"order_no":"SO-REPLAY-001"}';
+        $path = '/open/v1/orders';
+        $headers = $this->signedHeaders(self::KEY_1, self::SECRET, 'POST', $path, $body);
+        Redis::del(OpenApiAuth::nonceKey(self::KEY_1, $headers['X-Signature']));
+
+        $first = $this->process($this->rawRequest('POST', $path, $body, $headers));
+        $this->assertSame(200, $first->getStatusCode(), '首次签名请求应放行');
+
+        $replay = $this->process($this->rawRequest('POST', $path, $body, $headers));
+        $this->assertSame(401, $replay->getStatusCode(), '窗口内重放同一签名请求必须被拒绝');
+        $this->assertStringContainsString('重放', $this->body($replay)['message']);
+
+        // GET 天然幂等，同一签名允许重复使用
+        $getHeaders = $this->signedHeaders(self::KEY_1, self::SECRET, 'GET', '/open/v1/apps/' . self::APP_ID, '');
+        $this->assertSame(200, $this->process($this->rawRequest('GET', '/open/v1/apps/' . self::APP_ID, '', $getHeaders))->getStatusCode());
+        $this->assertSame(200, $this->process($this->rawRequest('GET', '/open/v1/apps/' . self::APP_ID, '', $getHeaders))->getStatusCode());
+    }
+
     public function testStaleTimestampRejected(): void
     {
         $this->newApp(self::APP_ID, self::KEY_1, 1, null);
@@ -318,6 +340,31 @@ class OpenApiIntegrationTest extends IntegrationTestCase
         $latest = WebhookDeliveryLog::query()->where('subscription_id', 910006)->orderBy('id', 'desc')->first();
         $this->assertNotNull($latest);
         $this->assertSame('success', $latest->status);
+    }
+
+    public function testWebhookStalePendingRecoveredByRetrySweep(): void
+    {
+        $this->newSub(910008, self::APP_ID, ['order.created'], 'https://hook.example.com/order');
+        $log = new WebhookDeliveryLog();
+        $log->id = 920008;
+        $log->subscription_id = 910008;
+        $log->event = 'order.created';
+        $log->payload = ['order_no' => 'SO-STALE'];
+        $log->status = 'pending';
+        $log->attempts = 0;
+        $log->save();
+        // 模拟执行中崩溃遗留：绕过 Eloquent 时间戳把 updated_at 拨到 pending_timeout 之前
+        WebhookDeliveryLog::query()->where('id', 920008)
+            ->update(['updated_at' => date('Y-m-d H:i:s', time() - 600)]);
+
+        (new OpenApiStubService())->dispatch('unrelated.event', []);
+
+        $fresh = WebhookDeliveryLog::find(920008);
+        $this->assertNotNull($fresh);
+        $this->assertSame('success', $fresh->status, '超时 pending 日志应由补偿重试接管并完成投递');
+        $this->assertSame(1, $fresh->attempts);
+        $this->assertCount(1, OpenApiStubService::$calls);
+        $this->assertSame('order.created', OpenApiStubService::$calls[0]['event']);
     }
 
     public function testDeliverSendsTestEvent(): void
